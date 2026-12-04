@@ -197,7 +197,8 @@
       const r = Calc.schueler(S(), k, s);
       const bereich = (b, name) => { const items = k.items[b] || []; if (!items.length || (b === 'sa' && !Calc.saAktiv(k))) return '';
         const es = Calc.einstellungenFuer(S(), k, b);
-        return `<h2>${name}</h2><div class="liste">${items.map(it => { const e = (s.noten || {})[it.id]; const st = Calc.eintragStufe(es, e, it);
+        const summe = b === 'aa' && Calc.aaPunkteAn && Calc.aaPunkteAn(k) && r.aaPunkte && r.aaPunkte.moeglich ? ` <span class="ged klein">${Calc.fmt(r.aaPunkte.erreicht, r.aaPunkte.erreicht % 1 ? 1 : 0)}/${Calc.fmt(r.aaPunkte.moeglich, r.aaPunkte.moeglich % 1 ? 1 : 0)} Punkte · ${Calc.pct(r.aaPunkte.anteil)} (${esc(stufeText(r.aaPunkte.stufe))})</span>` : '';
+        return `<h2>${name}${summe}</h2><div class="liste">${items.map(it => { const e = (s.noten || {})[it.id]; const st = Calc.eintragStufe(es, e, it);
           return `<div class="zeile"><span>${esc(it.bez)}${it.datum ? ` <span class="ged klein">${kurz(it.datum)}</span>` : ''}${e && e.kommentar ? `<br><span class="ged klein">${esc(e.kommentar)}</span>` : ''}</span><span class="note ${st ? stufeKlasse(st) : ''}">${e && e.fehlt ? 'f' : e && e.befreit ? '–' : b === 'sa' && st ? Calc.stufeWert(S(), st) : esc(stufeText(st)) || '·'}</span></div>`; }).join('')}</div>`; };
       const ma = (s.mitarbeit || []).slice().reverse();
       const tb = S().textbausteine || {};

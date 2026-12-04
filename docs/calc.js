@@ -88,6 +88,38 @@
     return summe / summeGewicht;
   }
 
+  // 2.3: Arbeitsaufträge als Punktesumme (Einstellung je Klasse, Vorgabe aus): alle erreichten Punkte durch alle möglichen
+  // Punkte der beurteilten Arbeitsaufträge – „keine Abgabe nötig“, „fehlt“ und leere Felder zählen nicht mit.
+  // Eine Wiederholung zählt mit dem Original (mehr Punkte zählen). Einträge nur als Stufe bzw. Aufträge ohne erreichbare
+  // Punkte können nicht in die Summe – sie werden gezählt (ohnePunkte / ohneMax), damit die Oberfläche darauf hinweist.
+  function aaPunkteAn(klasse) { return !!(klasse && klasse.aaPunkte); }
+  function punkteSumme(settings, items, noten) {
+    let erreicht = 0, moeglich = 0, ohnePunkte = 0, ohneMax = 0, anzahl = 0;
+    const hatPunkte = e => e && !e.fehlt && !e.befreit && e.punkte !== null && e.punkte !== undefined && e.punkte !== '' && isFinite(Number(e.punkte));
+    for (const item of items) {
+      if (item.wiederholungVon && items.some(i => i.id === item.wiederholungVon)) continue;
+      const kandidaten = [item, ...items.filter(i => i.wiederholungVon === item.id)];
+      let best = null;
+      for (const it of kandidaten) {
+        const e = noten[it.id];
+        if (!e || e.fehlt || e.befreit) continue;
+        if (!(it.maxPunkte > 0)) { if (e.stufe || hatPunkte(e)) ohneMax++; continue; }
+        if (!hatPunkte(e)) { if (e.stufe) ohnePunkte++; continue; }
+        const p = Number(e.punkte);
+        if (!best || p / it.maxPunkte > best.p / best.m) best = { p, m: Number(it.maxPunkte) };
+      }
+      if (!best) continue;
+      erreicht += best.p; moeglich += best.m; anzahl++;
+    }
+    if (moeglich <= 0) return ohnePunkte || ohneMax ? { erreicht: 0, moeglich: 0, anteil: null, stufe: null, ohnePunkte, ohneMax, anzahl: 0 } : null;
+    const stufe = punkteZuStufe(settings, erreicht, moeglich);
+    return { erreicht: round(erreicht, 2), moeglich: round(moeglich, 2), anteil: erreicht / moeglich, stufe, ohnePunkte, ohneMax, anzahl };
+  }
+  // Summe der erreichbaren Punkte aller Arbeitsaufträge (Kopf „300 P.“) – Wiederholungen zählen nicht doppelt
+  function maxPunkteSumme(items) {
+    return items.filter(i => !i.wiederholungVon && i.maxPunkte > 0).reduce((a, i) => a + Number(i.maxPunkte), 0);
+  }
+
   // KC-Anteil wie L7: Werte > 1 als Prozent lesen, auf 0..1 begrenzen
   function kcAnteil(kcGewicht) {
     const v = Number(kcGewicht);
@@ -182,14 +214,15 @@
     const noten = s.noten || {};
     const sa = saAktiv(klasse) ? bereichsSchnitt(einstellungenFuer(settings, klasse, 'sa'), klasse.items.sa || [], noten) : null;
     const kc = bereichsSchnitt(settings, klasse.items.kc, noten);
-    const aa = bereichsSchnitt(settings, klasse.items.aa, noten);
+    const aaPunkte = aaPunkteAn(klasse) ? punkteSumme(settings, klasse.items.aa || [], noten) : null;
+    const aa = aaPunkteAn(klasse) ? (aaPunkte && aaPunkte.stufe ? stufeWert(settings, aaPunkte.stufe) : null) : bereichsSchnitt(settings, klasse.items.aa, noten);
     const schnitt = gesamtSchnittBereiche({ sa, kc, aa }, gewichte(klasse));
     const zeile = notenZeile(settings, schnitt);
     const ma = mitarbeit(settings, s.mitarbeit || []);
     const note = zeile ? Number(zeile.wert) : null;
     const offen = offeneLeistungen(settings, klasse, s);
     return {
-      sa, kc, aa, schnitt,
+      sa, kc, aa, schnitt, aaPunkte,
       note, noteName: zeile ? zeile.name : '',
       grenzfall: istGrenzfall(settings, schnitt),
       fruehwarnung: note !== null && note === schlechtesteNote(settings),
@@ -224,6 +257,7 @@
     const rows = k.schueler.map(s => ({ s, r: schueler(settings, k, s) }));
     const avg = arr => { const v = arr.filter(x => x !== null && x !== undefined && x !== ''); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
     const spalte = (es, item) => avg(k.schueler.map(s => stufeWert(es, eintragStufe(es, (s.noten || {})[item.id], item))));
+    const spaltePunkte = item => avg(k.schueler.map(s => { const e = (s.noten || {})[item.id]; return e && !e.fehlt && !e.befreit && !e.stufe && e.punkte !== null && e.punkte !== undefined && e.punkte !== '' ? Number(e.punkte) : null; }));
     const verteilung = (es, item) => {
       const z = {}; settings.stufen.forEach(st => z[st.code] = 0);
       k.schueler.forEach(s => { const st = eintragStufe(es, (s.noten || {})[item.id], item); if (st && z[st] !== undefined) z[st]++; });
@@ -232,7 +266,7 @@
     const spalten = {}, vert = {};
     for (const b of BEREICHE) {
       const es = einstellungenFuer(settings, k, b);
-      spalten[b] = (k.items[b] || []).map(it => spalte(es, it));
+      spalten[b] = (k.items[b] || []).map(it => b === 'aa' && aaPunkteAn(k) ? spaltePunkte(it) : spalte(es, it));
       vert[b] = (k.items[b] || []).map(it => verteilung(es, it));
     }
     const spiegel = settings.stufen.map(st => ({
@@ -248,6 +282,7 @@
       saSchnitt: avg(rows.map(x => x.r.sa)),
       kcSchnitt: avg(rows.map(x => x.r.kc)),
       aaSchnitt: avg(rows.map(x => x.r.aa)),
+      aaAnteilSchnitt: avg(rows.map(x => x.r.aaPunkte && x.r.aaPunkte.anteil !== null ? x.r.aaPunkte.anteil : null)),
       anteilSchnitt: avg(rows.map(x => x.r.anteil)),
       spalten, verteilung: vert,
       spiegel
@@ -265,5 +300,5 @@
   }
 
   return { DEFAULT_SETTINGS, BEREICHE, gewichte, einstellungenFuer, saAktiv, gesamtSchnittBereiche, round, stufeWert, punkteZuStufe, eintragStufe, bereichsSchnitt, kcAnteil,
-    gesamtSchnitt, notenZeile, istGrenzfall, mitarbeit, schueler, klasse, offeneLeistungen, fmt, pct };
+    gesamtSchnitt, notenZeile, istGrenzfall, mitarbeit, schueler, klasse, offeneLeistungen, fmt, pct, aaPunkteAn, punkteSumme, maxPunkteSumme };
 });
